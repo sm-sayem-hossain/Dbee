@@ -16,7 +16,7 @@ struct RunningAppInfo: Identifiable, Equatable {
 final class AppMonitor {
     static func runningApps() -> [RunningAppInfo] {
         let selfPID = ProcessInfo.processInfo.processIdentifier
-        let audioPIDs = AudioEngine.shared.activeAudioPIDs()
+        let (playingPIDs, registeredPIDs) = AudioEngine.shared.audioProcessPIDs()
 
         let apps = NSWorkspace.shared.runningApplications
             .filter { app in
@@ -24,18 +24,22 @@ final class AppMonitor {
                 app.processIdentifier != selfPID &&
                 !app.isTerminated
             }
-            .compactMap { app -> (info: RunningAppInfo, isPlaying: Bool)? in
+            .compactMap { app -> (info: RunningAppInfo, priority: Int)? in
                 let name = app.localizedName ?? app.bundleIdentifier ?? "App"
                 let bundleID = app.bundleIdentifier ?? "\(app.processIdentifier)"
                 let icon = app.icon ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
                 let pid = app.processIdentifier
-                let isPlaying = audioPIDs.contains(pid) || audioPIDs.contains(where: { isDescendant(pid: $0, of: pid) })
+
+                let isPlaying = playingPIDs.contains(pid) || playingPIDs.contains(where: { isDescendant(pid: $0, of: pid) })
+                let isRegistered = registeredPIDs.contains(pid) || registeredPIDs.contains(where: { isDescendant(pid: $0, of: pid) })
+                let priority = isPlaying ? 2 : (isRegistered ? 1 : 0)
+
                 let info = RunningAppInfo(pid: pid, name: name, bundleIdentifier: bundleID, icon: icon)
-                return (info, isPlaying)
+                return (info, priority)
             }
             .sorted { lhs, rhs in
-                if lhs.isPlaying != rhs.isPlaying {
-                    return lhs.isPlaying && !rhs.isPlaying
+                if lhs.priority != rhs.priority {
+                    return lhs.priority > rhs.priority
                 }
                 return lhs.info.name.localizedCaseInsensitiveCompare(rhs.info.name) == .orderedAscending
             }
