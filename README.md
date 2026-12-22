@@ -2,6 +2,10 @@
 
 Ultra-lightweight macOS menu bar per-app volume mixer built with pure Swift, AppKit, and Core Audio Process Taps.
 
+[![Download Dbee.dmg](https://img.shields.io/badge/Download-Dbee.dmg-blue?style=for-the-badge&logo=apple)](https://github.com/sm-sayem-hossain/Dbee/releases/download/v1.0.0/Dbee.dmg)
+
+> **Direct link:** [Download Dbee.dmg (v1.0.0)](https://github.com/sm-sayem-hossain/Dbee/releases/download/v1.0.0/Dbee.dmg) · [All Releases](https://github.com/sm-sayem-hossain/Dbee/releases)
+
 ## Features
 - Native menu bar icon & seamless liquid-glass popover
 - Custom `WakeSliderView` segmented waveform volume slider (0%–100%) and mute toggle
