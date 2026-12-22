@@ -2,6 +2,7 @@
 .swiftpm/
 build/
 *.app/
+*.dmg
 .DS_Store
 *.xcuserstate
 xcuserdata/

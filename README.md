@@ -3,12 +3,27 @@
 Ultra-lightweight macOS menu bar per-app volume mixer built with pure Swift, AppKit, and Core Audio Process Taps.
 
 ## Features
-- Native menu bar icon & compact popover
-- Per-app volume control (0%–100%) and mute toggle for running apps
+- Native menu bar icon & seamless liquid-glass popover
+- Custom `WakeSliderView` segmented waveform volume slider (0%–100%) and mute toggle
+- 3-tier smart sorting: playing audio > paused/registered audio session > silent open apps
+- Smooth exponential gain ramping (fade in/out without clicks/pops)
+- Automatic output device switch handling (Speakers / AirPods / Headphones)
 - Zero virtual audio driver required (uses macOS 14.2+ `AudioHardwareCreateProcessTap`)
-- Minimal RAM & CPU footprint (~15–25 MB RAM)
+- Minimal RAM & CPU footprint
 
-## Build
+## Install (DMG)
+1. Download `Dbee.dmg` from Releases (or build it with `./scripts/make_dmg.sh`).
+2. Open `Dbee.dmg` and drag **Dbee.app** into **Applications**.
+3. Open **Dbee** from Spotlight (`Cmd + Space`) or Applications.
+   - *First launch (ad-hoc signed):* if macOS warns about an unidentified developer, Right-click **Dbee.app** → **Open** (or allow it in **System Settings → Privacy & Security**).
+4. Grant **System Audio Recording** permission when prompted.
+5. Enable **Launch at Login** inside the popover if you want Dbee to start automatically on restart.
+
+## Build from Source
 ```bash
+# Build Dbee.app bundle
 ./scripts/build_app.sh
+
+# Build distributable Dbee.dmg
+./scripts/make_dmg.sh
 ```
