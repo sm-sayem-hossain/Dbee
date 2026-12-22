@@ -24,7 +24,8 @@ final class MixerPopoverViewController: NSViewController {
         headerStack.alignment = .centerY
         headerStack.translatesAutoresizingMaskIntoConstraints = false
 
-        // Scrollable App List (full height, feathers under top & bottom bars)
+        // Scrollable App List wrapped in a feathered mask container so rows fade seamlessly
+        // into the native popover glass (including the top arrow caret with zero seam).
         stackView.orientation = .vertical
         stackView.alignment = .leading
         stackView.spacing = 8
@@ -41,9 +42,9 @@ final class MixerPopoverViewController: NSViewController {
         scrollView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        // Feathered blur backdrops for top & bottom bars
-        let topBlur = makeFeatheredBlurView(fadeAtBottom: true)
-        let bottomBlur = makeFeatheredBlurView(fadeAtBottom: false)
+        let featheredContainer = FeatheredMaskView()
+        featheredContainer.translatesAutoresizingMaskIntoConstraints = false
+        featheredContainer.addSubview(scrollView)
 
         // Footer
         launchAtLoginButton.target = self
@@ -63,59 +64,31 @@ final class MixerPopoverViewController: NSViewController {
         footerStack.alignment = .centerY
         footerStack.translatesAutoresizingMaskIntoConstraints = false
 
-        root.addSubview(scrollView)
-        root.addSubview(topBlur)
+        root.addSubview(featheredContainer)
         root.addSubview(headerStack)
-        root.addSubview(bottomBlur)
         root.addSubview(footerStack)
 
         NSLayoutConstraint.activate([
-            scrollView.topAnchor.constraint(equalTo: root.topAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            featheredContainer.topAnchor.constraint(equalTo: root.topAnchor),
+            featheredContainer.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            featheredContainer.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            featheredContainer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+
+            scrollView.topAnchor.constraint(equalTo: featheredContainer.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: featheredContainer.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: featheredContainer.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: featheredContainer.bottomAnchor),
 
             stackView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
-
-            topBlur.topAnchor.constraint(equalTo: root.topAnchor),
-            topBlur.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            topBlur.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            topBlur.heightAnchor.constraint(equalToConstant: 42),
 
             headerStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
             headerStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
             headerStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
 
-            bottomBlur.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            bottomBlur.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            bottomBlur.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            bottomBlur.heightAnchor.constraint(equalToConstant: 44),
-
             footerStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             footerStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             footerStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10)
         ])
-    }
-
-    private func makeFeatheredBlurView(fadeAtBottom: Bool) -> NSVisualEffectView {
-        let blur = NSVisualEffectView()
-        blur.material = .popover
-        blur.blendingMode = .withinWindow
-        blur.state = .active
-        blur.translatesAutoresizingMaskIntoConstraints = false
-        blur.wantsLayer = true
-
-        // AppKit CAGradientLayer coordinates: y=0 is bottom, y=1 is top.
-        let mask = CAGradientLayer()
-        mask.startPoint = CGPoint(x: 0.5, y: 0.0)
-        mask.endPoint = CGPoint(x: 0.5, y: 1.0)
-        mask.colors = fadeAtBottom
-            ? [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor]
-            : [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
-        mask.locations = fadeAtBottom ? [0.0, 0.35, 1.0] : [0.0, 0.65, 1.0]
-        mask.frame = CGRect(x: 0, y: 0, width: 320, height: fadeAtBottom ? 42 : 44)
-        blur.layer?.mask = mask
-        return blur
     }
 
     override func viewWillAppear() {
@@ -167,6 +140,49 @@ final class MixerPopoverViewController: NSViewController {
     @objc private func quitApp() {
         AudioEngine.shared.teardownAll()
         NSApplication.shared.terminate(nil)
+    }
+}
+
+private final class FeatheredMaskView: NSView {
+    private let maskLayer = CAGradientLayer()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        // AppKit CAGradientLayer: y=0 is bottom, y=1 is top.
+        maskLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+        maskLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
+        maskLayer.colors = [
+            NSColor.clear.cgColor,
+            NSColor.clear.cgColor,
+            NSColor.black.cgColor,
+            NSColor.black.cgColor,
+            NSColor.clear.cgColor,
+            NSColor.clear.cgColor
+        ]
+        layer?.mask = maskLayer
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layout() {
+        super.layout()
+        let h = max(bounds.height, 1.0)
+        let bottomClear = 34.0 / h
+        let bottomFadeEnd = 56.0 / h
+        let topFadeStart = (h - 56.0) / h
+        let topClear = (h - 32.0) / h
+        maskLayer.locations = [
+            0.0,
+            NSNumber(value: bottomClear),
+            NSNumber(value: bottomFadeEnd),
+            NSNumber(value: topFadeStart),
+            NSNumber(value: topClear),
+            1.0
+        ]
+        maskLayer.frame = bounds
     }
 }
 
