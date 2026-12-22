@@ -7,6 +7,7 @@ Ultra-lightweight macOS menu bar per-app volume mixer built with pure Swift, App
 > **Direct link:** [Download Dbee.dmg (Latest)](https://github.com/sm-sayem-hossain/Dbee/releases/latest/download/Dbee.dmg) · [All Releases](https://github.com/sm-sayem-hossain/Dbee/releases)
 
 > **If macOS blocks opening `Dbee.app` after dragging it to Applications:**
+> Open **Terminal** (`Cmd + Space` → type `Terminal` → press `Enter`), paste this command, and press `Enter`:
 > ```bash
 > xattr -cr /Applications/Dbee.app
 > ```
