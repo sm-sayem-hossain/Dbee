@@ -147,7 +147,7 @@ final class MixerPopoverViewController: NSViewController {
 
 private final class AppVolumeRowView: NSView {
     private let pid: pid_t
-    private let slider = NSSlider(value: 1.0, minValue: 0.0, maxValue: 1.0, target: nil, action: nil)
+    private let slider = WakeSliderView(value: 100, minValue: 0, maxValue: 100)
     private let percentLabel = NSTextField(labelWithString: "100%")
     private let muteButton = NSButton()
 
@@ -176,11 +176,12 @@ private final class AppVolumeRowView: NSView {
         let currentVol = Double(AudioEngine.shared.volume(for: pid))
         let isMuted = AudioEngine.shared.isMuted(for: pid)
 
-        slider.doubleValue = currentVol
-        slider.target = self
-        slider.action = #selector(sliderChanged)
-        slider.controlSize = .small
-        slider.isContinuous = true
+        slider.value = currentVol * 100.0
+        slider.isMuted = isMuted
+        slider.translatesAutoresizingMaskIntoConstraints = false
+        slider.onChange = { [weak self] newValue in
+            self?.handleVolumeChange(newValue)
+        }
 
         percentLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         percentLabel.textColor = .secondaryLabelColor
@@ -224,19 +225,21 @@ private final class AppVolumeRowView: NSView {
         ])
     }
 
-    @objc private func sliderChanged() {
-        let vol = Float(slider.doubleValue)
+    private func handleVolumeChange(_ newValue: Double) {
+        let vol = Float(newValue / 100.0)
         AudioEngine.shared.setVolume(vol, for: pid)
         if AudioEngine.shared.isMuted(for: pid) && vol > 0 {
             AudioEngine.shared.setMuted(false, for: pid)
+            slider.isMuted = false
             updateMuteIcon(isMuted: false)
         }
-        percentLabel.stringValue = "\(Int(round(vol * 100)))%"
+        percentLabel.stringValue = "\(Int(round(newValue)))%"
     }
 
     @objc private func toggleMute() {
         let nextMuted = !AudioEngine.shared.isMuted(for: pid)
         AudioEngine.shared.setMuted(nextMuted, for: pid)
+        slider.isMuted = nextMuted
         updateMuteIcon(isMuted: nextMuted)
         if nextMuted {
             percentLabel.stringValue = "Muted"
