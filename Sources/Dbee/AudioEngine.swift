@@ -15,6 +15,8 @@ final class AudioEngine {
         var currentGain: Float
         var isMuted: Bool
         var pendingTeardown: Bool
+        var silentSamples: Int
+        var retryCount: Int
     }
 
     private var taps: [pid_t: AppTap] = [:]
@@ -202,10 +204,10 @@ final class AudioEngine {
             return
         }
 
-        createTap(for: pid, targetGain: volume, isMuted: isMuted)
+        createTap(for: pid, targetGain: volume, isMuted: isMuted, retryCount: 0)
     }
 
-    private func createTap(for pid: pid_t, targetGain: Float, isMuted: Bool) {
+    private func createTap(for pid: pid_t, targetGain: Float, isMuted: Bool, retryCount: Int = 0) {
         guard #available(macOS 14.2, *) else { return }
         let processObjectIDs = findProcessObjectIDs(for: pid)
         guard !processObjectIDs.isEmpty,
@@ -262,6 +264,9 @@ final class AudioEngine {
             let targetGain: Float = currentTap.isMuted ? 0.0 : currentTap.targetGain
             let startGain = currentTap.currentGain
             let pendingTeardown = currentTap.pendingTeardown
+            let isMuted = currentTap.isMuted
+            let priorSilentSamples = currentTap.silentSamples
+            let retryCount = currentTap.retryCount
             self.lock.unlock()
 
             let inBuffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inInputData))
@@ -269,35 +274,64 @@ final class AudioEngine {
 
             let count = min(inBuffers.count, outBuffers.count)
             var endGain = startGain
+            var maxAbsInput: Float = 0.0
+            var processedSamples = 0
 
             for i in 0..<count {
                 guard let src = inBuffers[i].mData?.assumingMemoryBound(to: Float.self),
                       let dst = outBuffers[i].mData?.assumingMemoryBound(to: Float.self) else {
                     continue
                 }
-                let sampleCount = Int(inBuffers[i].mDataByteSize) / MemoryLayout<Float>.size
+                let inSamples = Int(inBuffers[i].mDataByteSize) / MemoryLayout<Float>.size
+                let outSamples = Int(outBuffers[i].mDataByteSize) / MemoryLayout<Float>.size
+                let sampleCount = min(inSamples, outSamples)
+                processedSamples = max(processedSamples, sampleCount)
                 var g = startGain
                 if abs(targetGain - g) < 0.0001 {
                     g = targetGain
                     for s in 0..<sampleCount {
-                        dst[s] = src[s] * g
+                        let sample = src[s]
+                        let a = abs(sample)
+                        if a > maxAbsInput { maxAbsInput = a }
+                        dst[s] = sample * g
                     }
                 } else {
                     for s in 0..<sampleCount {
+                        let sample = src[s]
+                        let a = abs(sample)
+                        if a > maxAbsInput { maxAbsInput = a }
                         g += (targetGain - g) * smoothingCoeff
-                        dst[s] = src[s] * g
+                        dst[s] = sample * g
                     }
                     if abs(targetGain - g) < 0.001 {
                         g = targetGain
                     }
                 }
+                if outSamples > sampleCount {
+                    for s in sampleCount..<outSamples {
+                        dst[s] = 0.0
+                    }
+                }
                 endGain = g
+            }
+
+            // Detect post-TCC-Allow silent tap (all-zero input while app is actively playing).
+            let updatedSilentSamples: Int
+            var triggerRetry = false
+            if !isMuted && targetGain > 0.05 && maxAbsInput < 0.000001 && processedSamples > 0 {
+                updatedSilentSamples = priorSilentSamples + processedSamples
+                if updatedSilentSamples >= 96_000 && retryCount < 2 {
+                    triggerRetry = true
+                }
+            } else {
+                updatedSilentSamples = 0
             }
 
             var triggerTeardown = false
             self.lock.lock()
             if var updated = self.taps[pid] {
                 updated.currentGain = endGain
+                updated.silentSamples = triggerRetry ? 0 : updatedSilentSamples
                 if pendingTeardown && updated.pendingTeardown && endGain >= 0.999 {
                     triggerTeardown = true
                 }
@@ -308,6 +342,10 @@ final class AudioEngine {
             if triggerTeardown {
                 DispatchQueue.main.async { [weak self] in
                     self?.teardownIfPending(for: pid)
+                }
+            } else if triggerRetry {
+                DispatchQueue.main.async { [weak self] in
+                    self?.retryTapIfStillSilent(for: pid)
                 }
             }
         }
@@ -324,13 +362,33 @@ final class AudioEngine {
             aggregateDeviceID: aggregateDeviceID,
             ioProcID: procID,
             targetGain: targetGain,
-            currentGain: 1.0,
+            currentGain: retryCount > 0 ? targetGain : 1.0,
             isMuted: isMuted,
-            pendingTeardown: false
+            pendingTeardown: false,
+            silentSamples: 0,
+            retryCount: retryCount
         )
         lock.unlock()
 
         AudioDeviceStart(aggregateDeviceID, procID)
+    }
+
+    private func retryTapIfStillSilent(for pid: pid_t) {
+        let (playingPIDs, _) = audioProcessPIDs()
+        let isStillPlaying = playingPIDs.contains(pid) || playingPIDs.contains(where: { AudioEngine.isDescendant(pid: $0, of: pid) })
+        guard isStillPlaying else { return }
+
+        lock.lock()
+        guard let tap = taps[pid], !tap.pendingTeardown, !tap.isMuted, tap.targetGain > 0.05, tap.retryCount < 2 else {
+            lock.unlock()
+            return
+        }
+        let nextRetry = tap.retryCount + 1
+        let vol = volumes[pid] ?? tap.targetGain
+        lock.unlock()
+
+        teardownTap(for: pid)
+        createTap(for: pid, targetGain: vol, isMuted: false, retryCount: nextRetry)
     }
 
     private func teardownIfPending(for pid: pid_t, forceIfPending: Bool = false) {
