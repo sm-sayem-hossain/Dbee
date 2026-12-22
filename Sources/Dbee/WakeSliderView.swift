@@ -202,7 +202,7 @@ final class WakeSliderView: NSView {
             headVel += accH * dt
             headPct += headVel * dt
 
-            let accS = stiffS * (headVel - speedVal) - dampS * speedVal
+            let accS = stiffS * (headVel - speedVal) - dampS * speedVel
             speedVel += accS * dt
             speedVal += speedVel * dt
         }
@@ -218,7 +218,8 @@ final class WakeSliderView: NSView {
 
         let settled = abs(targetPct - headPct) < 0.05 &&
                       abs(headVel) < 0.1 &&
-                      abs(speedVal) < 0.5
+                      abs(speedVal) < 0.5 &&
+                      abs(speedVel) < 1.0
         if settled {
             headPct = targetPct
             headVel = 0
