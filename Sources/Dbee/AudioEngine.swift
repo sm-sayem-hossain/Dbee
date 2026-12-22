@@ -1,0 +1,262 @@
+import CoreAudio
+import AudioToolbox
+import Foundation
+
+/// Manages per-app volume using macOS 14.2+ Core Audio Process Taps.
+/// Apps at 100% unmuted volume have no active tap (zero overhead).
+final class AudioEngine {
+    static let shared = AudioEngine()
+
+    private struct AppTap {
+        var tapID: AudioObjectID
+        var aggregateDeviceID: AudioObjectID
+        var ioProcID: AudioDeviceIOProcID?
+        var gain: Float
+        var isMuted: Bool
+    }
+
+    private var taps: [pid_t: AppTap] = [:]
+    private var volumes: [pid_t: Float] = [:]
+    private var mutedPIDs: Set<pid_t> = []
+    private let lock = NSLock()
+
+    private init() {}
+
+    func volume(for pid: pid_t) -> Float {
+        lock.lock()
+        defer { lock.unlock() }
+        return volumes[pid] ?? 1.0
+    }
+
+    func isMuted(for pid: pid_t) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return mutedPIDs.contains(pid)
+    }
+
+    func setVolume(_ volume: Float, for pid: pid_t) {
+        let clamped = max(0.0, min(1.0, volume))
+        lock.lock()
+        volumes[pid] = clamped
+        let muted = mutedPIDs.contains(pid)
+        lock.unlock()
+        applyState(for: pid, volume: clamped, isMuted: muted)
+    }
+
+    func setMuted(_ muted: Bool, for pid: pid_t) {
+        lock.lock()
+        if muted {
+            mutedPIDs.insert(pid)
+        } else {
+            mutedPIDs.remove(pid)
+        }
+        let vol = volumes[pid] ?? 1.0
+        lock.unlock()
+        applyState(for: pid, volume: vol, isMuted: muted)
+    }
+
+    func cleanupTerminatedApps(activePIDs: Set<pid_t>) {
+        lock.lock()
+        let stalePIDs = Set(taps.keys).subtracting(activePIDs)
+        lock.unlock()
+        for pid in stalePIDs {
+            teardownTap(for: pid)
+            lock.lock()
+            volumes.removeValue(forKey: pid)
+            mutedPIDs.remove(pid)
+            lock.unlock()
+        }
+    }
+
+    func teardownAll() {
+        lock.lock()
+        let allPIDs = Array(taps.keys)
+        lock.unlock()
+        for pid in allPIDs {
+            teardownTap(for: pid)
+        }
+    }
+
+    private func applyState(for pid: pid_t, volume: Float, isMuted: Bool) {
+        if !isMuted && volume >= 0.999 {
+            teardownTap(for: pid)
+            return
+        }
+
+        lock.lock()
+        if var existing = taps[pid] {
+            existing.gain = volume
+            existing.isMuted = isMuted
+            taps[pid] = existing
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+
+        createTap(for: pid, gain: volume, isMuted: isMuted)
+    }
+
+    private func createTap(for pid: pid_t, gain: Float, isMuted: Bool) {
+        guard #available(macOS 14.2, *) else { return }
+        guard let processObjectID = findProcessObjectID(for: pid),
+              let outputDeviceUID = defaultOutputDeviceUID() else {
+            return
+        }
+
+        let tapDescription = CATapDescription(stereoMixdownOfProcesses: [processObjectID])
+        tapDescription.uuid = UUID()
+        tapDescription.muteBehavior = .mutedWhenTapped
+
+        var tapID: AudioObjectID = kAudioObjectUnknown
+        let tapStatus = AudioHardwareCreateProcessTap(tapDescription, &tapID)
+        guard tapStatus == noErr, tapID != kAudioObjectUnknown else {
+            return
+        }
+
+        let tapUID = tapDescription.uuid.uuidString
+        let aggDesc: [String: Any] = [
+            kAudioAggregateDeviceNameKey: "DbeeTap-\(pid)",
+            kAudioAggregateDeviceUIDKey: "com.dbee.tap.\(pid).\(UUID().uuidString)",
+            kAudioAggregateDeviceMainSubDeviceKey: outputDeviceUID,
+            kAudioAggregateDeviceIsPrivateKey: true,
+            kAudioAggregateDeviceIsStackedKey: false,
+            kAudioAggregateDeviceTapAutoStartKey: true,
+            kAudioAggregateDeviceSubDeviceListKey: [
+                [kAudioSubDeviceUIDKey: outputDeviceUID]
+            ],
+            kAudioAggregateDeviceTapListKey: [
+                [
+                    kAudioSubTapDriftCompensationKey: true,
+                    kAudioSubTapUIDKey: tapUID
+                ]
+            ]
+        ]
+
+        var aggregateDeviceID: AudioObjectID = kAudioObjectUnknown
+        let aggStatus = AudioHardwareCreateAggregateDevice(aggDesc as CFDictionary, &aggregateDeviceID)
+        guard aggStatus == noErr, aggregateDeviceID != kAudioObjectUnknown else {
+            AudioHardwareDestroyProcessTap(tapID)
+            return
+        }
+
+        var ioProcID: AudioDeviceIOProcID?
+        let ioStatus = AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggregateDeviceID, nil) { [weak self] _, inInputData, _, outOutputData, _ in
+            guard let self = self else { return }
+            self.lock.lock()
+            let currentTap = self.taps[pid]
+            self.lock.unlock()
+
+            let effectiveGain: Float = (currentTap?.isMuted == true) ? 0.0 : (currentTap?.gain ?? 1.0)
+            let inBuffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inInputData))
+            let outBuffers = UnsafeMutableAudioBufferListPointer(outOutputData)
+
+            let count = min(inBuffers.count, outBuffers.count)
+            for i in 0..<count {
+                guard let src = inBuffers[i].mData?.assumingMemoryBound(to: Float.self),
+                      let dst = outBuffers[i].mData?.assumingMemoryBound(to: Float.self) else {
+                    continue
+                }
+                let sampleCount = Int(inBuffers[i].mDataByteSize) / MemoryLayout<Float>.size
+                for s in 0..<sampleCount {
+                    dst[s] = src[s] * effectiveGain
+                }
+            }
+        }
+
+        guard ioStatus == noErr, let procID = ioProcID else {
+            AudioHardwareDestroyAggregateDevice(aggregateDeviceID)
+            AudioHardwareDestroyProcessTap(tapID)
+            return
+        }
+
+        lock.lock()
+        taps[pid] = AppTap(
+            tapID: tapID,
+            aggregateDeviceID: aggregateDeviceID,
+            ioProcID: procID,
+            gain: gain,
+            isMuted: isMuted
+        )
+        lock.unlock()
+
+        AudioDeviceStart(aggregateDeviceID, procID)
+    }
+
+    private func teardownTap(for pid: pid_t) {
+        lock.lock()
+        guard let tap = taps.removeValue(forKey: pid) else {
+            lock.unlock()
+            return
+        }
+        lock.unlock()
+
+        if let procID = tap.ioProcID {
+            AudioDeviceStop(tap.aggregateDeviceID, procID)
+            AudioDeviceDestroyIOProcID(tap.aggregateDeviceID, procID)
+        }
+        AudioHardwareDestroyAggregateDevice(tap.aggregateDeviceID)
+        if #available(macOS 14.2, *) {
+            AudioHardwareDestroyProcessTap(tap.tapID)
+        }
+    }
+
+    private func findProcessObjectID(for pid: pid_t) -> AudioObjectID? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize) == noErr else {
+            return nil
+        }
+
+        let count = Int(dataSize) / MemoryLayout<AudioObjectID>.size
+        var processObjects = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize, &processObjects) == noErr else {
+            return nil
+        }
+
+        var pidAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyPID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+
+        for objID in processObjects {
+            var objPID: pid_t = 0
+            var pidSize = UInt32(MemoryLayout<pid_t>.size)
+            if AudioObjectGetPropertyData(objID, &pidAddress, 0, nil, &pidSize, &objPID) == noErr, objPID == pid {
+                return objID
+            }
+        }
+        return nil
+    }
+
+    private func defaultOutputDeviceUID() -> String? {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var deviceID: AudioObjectID = kAudioObjectUnknown
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &deviceID) == noErr,
+              deviceID != kAudioObjectUnknown else {
+            return nil
+        }
+
+        var uidAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDeviceUID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var uid: CFString = "" as CFString
+        var uidSize = UInt32(MemoryLayout<CFString>.size)
+        let status = withUnsafeMutablePointer(to: &uid) { ptr in
+            AudioObjectGetPropertyData(deviceID, &uidAddress, 0, nil, &uidSize, ptr)
+        }
+        guard status == noErr else { return nil }
+        return uid as String
+    }
+}
