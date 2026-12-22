@@ -14,10 +14,10 @@ final class WakeSliderView: NSView {
     var minValue: Double = 0
     var maxValue: Double = 100
     var step: Double = 1
-    var bars: Int = 28
-    var maxBarHeight: CGFloat = 28
-    var restHeight: CGFloat = 10
-    var gap: CGFloat = 3
+    var bars: Int = 32
+    var maxBarHeight: CGFloat = 36
+    var restHeight: CGFloat = 14
+    var gap: CGFloat = 4
     var sensitivity: Double = 1.0
     var reach: Double = 6.0
     var skew: Double = 0.6
