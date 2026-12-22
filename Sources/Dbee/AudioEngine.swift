@@ -11,8 +11,10 @@ final class AudioEngine {
         var tapID: AudioObjectID
         var aggregateDeviceID: AudioObjectID
         var ioProcID: AudioDeviceIOProcID?
-        var gain: Float
+        var targetGain: Float
+        var currentGain: Float
         var isMuted: Bool
+        var pendingTeardown: Bool
     }
 
     private var taps: [pid_t: AppTap] = [:]
@@ -126,25 +128,27 @@ final class AudioEngine {
     }
 
     private func applyState(for pid: pid_t, volume: Float, isMuted: Bool) {
-        if !isMuted && volume >= 0.999 {
-            teardownTap(for: pid)
-            return
-        }
+        let shouldTeardown = !isMuted && volume >= 0.999
 
         lock.lock()
         if var existing = taps[pid] {
-            existing.gain = volume
+            existing.targetGain = volume
             existing.isMuted = isMuted
+            existing.pendingTeardown = shouldTeardown
             taps[pid] = existing
             lock.unlock()
             return
         }
         lock.unlock()
 
-        createTap(for: pid, gain: volume, isMuted: isMuted)
+        if shouldTeardown {
+            return
+        }
+
+        createTap(for: pid, targetGain: volume, isMuted: isMuted)
     }
 
-    private func createTap(for pid: pid_t, gain: Float, isMuted: Bool) {
+    private func createTap(for pid: pid_t, targetGain: Float, isMuted: Bool) {
         guard #available(macOS 14.2, *) else { return }
         let processObjectIDs = findProcessObjectIDs(for: pid)
         guard !processObjectIDs.isEmpty,
@@ -189,25 +193,64 @@ final class AudioEngine {
         }
 
         var ioProcID: AudioDeviceIOProcID?
+        // Exponential smoothing (~35 ms time constant at 48 kHz -> silky ~105 ms fade in/out)
+        let smoothingCoeff: Float = 0.0006
         let ioStatus = AudioDeviceCreateIOProcIDWithBlock(&ioProcID, aggregateDeviceID, nil) { [weak self] _, inInputData, _, outOutputData, _ in
             guard let self = self else { return }
             self.lock.lock()
-            let currentTap = self.taps[pid]
+            guard let currentTap = self.taps[pid] else {
+                self.lock.unlock()
+                return
+            }
+            let targetGain: Float = currentTap.isMuted ? 0.0 : currentTap.targetGain
+            let startGain = currentTap.currentGain
+            let pendingTeardown = currentTap.pendingTeardown
             self.lock.unlock()
 
-            let effectiveGain: Float = (currentTap?.isMuted == true) ? 0.0 : (currentTap?.gain ?? 1.0)
             let inBuffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inInputData))
             let outBuffers = UnsafeMutableAudioBufferListPointer(outOutputData)
 
             let count = min(inBuffers.count, outBuffers.count)
+            var endGain = startGain
+
             for i in 0..<count {
                 guard let src = inBuffers[i].mData?.assumingMemoryBound(to: Float.self),
                       let dst = outBuffers[i].mData?.assumingMemoryBound(to: Float.self) else {
                     continue
                 }
                 let sampleCount = Int(inBuffers[i].mDataByteSize) / MemoryLayout<Float>.size
-                for s in 0..<sampleCount {
-                    dst[s] = src[s] * effectiveGain
+                var g = startGain
+                if abs(targetGain - g) < 0.0001 {
+                    g = targetGain
+                    for s in 0..<sampleCount {
+                        dst[s] = src[s] * g
+                    }
+                } else {
+                    for s in 0..<sampleCount {
+                        g += (targetGain - g) * smoothingCoeff
+                        dst[s] = src[s] * g
+                    }
+                    if abs(targetGain - g) < 0.001 {
+                        g = targetGain
+                    }
+                }
+                endGain = g
+            }
+
+            var triggerTeardown = false
+            self.lock.lock()
+            if var updated = self.taps[pid] {
+                updated.currentGain = endGain
+                if pendingTeardown && updated.pendingTeardown && endGain >= 0.999 {
+                    triggerTeardown = true
+                }
+                self.taps[pid] = updated
+            }
+            self.lock.unlock()
+
+            if triggerTeardown {
+                DispatchQueue.main.async { [weak self] in
+                    self?.teardownIfPending(for: pid)
                 }
             }
         }
@@ -223,12 +266,23 @@ final class AudioEngine {
             tapID: tapID,
             aggregateDeviceID: aggregateDeviceID,
             ioProcID: procID,
-            gain: gain,
-            isMuted: isMuted
+            targetGain: targetGain,
+            currentGain: 1.0,
+            isMuted: isMuted,
+            pendingTeardown: false
         )
         lock.unlock()
 
         AudioDeviceStart(aggregateDeviceID, procID)
+    }
+
+    private func teardownIfPending(for pid: pid_t) {
+        lock.lock()
+        let shouldTeardown = taps[pid]?.pendingTeardown == true && (taps[pid]?.currentGain ?? 0) >= 0.999
+        lock.unlock()
+        if shouldTeardown {
+            teardownTap(for: pid)
+        }
     }
 
     private func teardownTap(for pid: pid_t) {
