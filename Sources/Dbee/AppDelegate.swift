@@ -27,26 +27,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let size = NSSize(width: 18, height: 18)
         let image = NSImage(size: size, flipped: false) { _ in
             NSColor.black.setFill()
-            // 4 columns: base heights & pill counts matching equalizer icon
-            let colWidth: CGFloat = 3.0
-            let colGap: CGFloat = 1.2
-            let startX: CGFloat = (18.0 - (4 * colWidth + 3 * colGap)) / 2.0
-            let baseHeights: [CGFloat] = [4.0, 5.5, 9.5, 6.8]
-            let pillHeight: CGFloat = 1.2
-            let pillGap: CGFloat = 1.1
-            let bottomY: CGFloat = 1.5
+            // Clean 3-row horizontal level icon (90° clockwise equalizer)
+            let rowHeight: CGFloat = 2.8
+            let rowGap: CGFloat = 2.6
+            let totalHeight = 3 * rowHeight + 2 * rowGap
+            let startY = (size.height - totalHeight) / 2.0
+            let startX: CGFloat = 2.0
+            let segGap: CGFloat = 2.0
+            let dotWidth: CGFloat = 2.8
 
-            for (i, baseH) in baseHeights.enumerated() {
-                let x = startX + CGFloat(i) * (colWidth + colGap)
-                let baseRect = NSRect(x: x, y: bottomY, width: colWidth, height: baseH)
-                NSBezierPath(roundedRect: baseRect, xRadius: 0.9, yRadius: 0.9).fill()
+            // Bottom -> Top (AppKit y=0 is bottom)
+            let barLengths: [CGFloat] = [5.2, 10.0, 7.6]
 
-                var y = bottomY + baseH + pillGap
-                for _ in 0..<3 {
-                    let pillRect = NSRect(x: x, y: y, width: colWidth, height: pillHeight)
-                    NSBezierPath(roundedRect: pillRect, xRadius: pillHeight / 2.0, yRadius: pillHeight / 2.0).fill()
-                    y += pillHeight + pillGap
-                }
+            for (i, barW) in barLengths.enumerated() {
+                let y = startY + CGFloat(i) * (rowHeight + rowGap)
+                let radius = rowHeight / 2.0
+
+                let barRect = NSRect(x: startX, y: y, width: barW, height: rowHeight)
+                NSBezierPath(roundedRect: barRect, xRadius: radius, yRadius: radius).fill()
+
+                let dotRect = NSRect(x: startX + barW + segGap, y: y, width: dotWidth, height: rowHeight)
+                NSBezierPath(roundedRect: dotRect, xRadius: radius, yRadius: radius).fill()
             }
             return true
         }
