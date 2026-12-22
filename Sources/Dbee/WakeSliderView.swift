@@ -8,7 +8,28 @@ final class WakeSliderView: NSView {
             let clamped = min(maxValue, max(minValue, value))
             if clamped != value { value = clamped; return }
             targetPct = maxValue > minValue ? ((clamped - minValue) / (maxValue - minValue)) * 100.0 : 0.0
-            startAnimationLoop()
+            if !suppressAnimation {
+                startAnimationLoop()
+            }
+        }
+    }
+    private var suppressAnimation = false
+
+    func setValue(_ newValue: Double, animated: Bool) {
+        let clamped = min(maxValue, max(minValue, newValue))
+        suppressAnimation = !animated
+        value = clamped
+        suppressAnimation = false
+        if !animated {
+            let pct = maxValue > minValue ? ((clamped - minValue) / (maxValue - minValue)) * 100.0 : 0.0
+            targetPct = pct
+            headPct = pct
+            headVel = 0
+            speedVal = 0
+            speedVel = 0
+            animTimer?.invalidate()
+            animTimer = nil
+            needsDisplay = true
         }
     }
     var minValue: Double = 0
@@ -159,24 +180,39 @@ final class WakeSliderView: NSView {
 
     private func stepPhysics() {
         let now = CACurrentMediaTime()
-        let dt = min(0.05, max(0.001, now - lastTick))
+        let frameDt = min(0.05, max(0.001, now - lastTick))
         lastTick = now
 
-        // Critically damped spring for headPct -> targetPct
+        // Fixed sub-stepping (240 Hz) keeps stiff velocity spring numerically stable
+        // even during frame drops or high smoothing values.
+        let maxSubDt = 1.0 / 240.0
+        let steps = max(1, Int(ceil(frameDt / maxSubDt)))
+        let dt = frameDt / Double(steps)
+
         let w0 = settleConst / max(glide, 0.01)
         let stiffH = w0 * w0
         let dampH = 2.0 * w0
-        let accH = stiffH * (targetPct - headPct) - dampH * headVel
-        headVel += accH * dt
-        headPct += headVel * dt
 
-        // Spring for speedVal -> headVel
         let wv = 2000.0 / max(1.0, smoothing)
         let stiffS = wv * wv
         let dampS = 2.5 * wv
-        let accS = stiffS * (headVel - speedVal) - dampS * speedVel
-        speedVel += accS * dt
-        speedVal += speedVel * dt
+
+        for _ in 0..<steps {
+            let accH = stiffH * (targetPct - headPct) - dampH * headVel
+            headVel += accH * dt
+            headPct += headVel * dt
+
+            let accS = stiffS * (headVel - speedVal) - dampS * speedVal
+            speedVel += accS * dt
+            speedVal += speedVel * dt
+        }
+
+        if !headPct.isFinite || !speedVal.isFinite {
+            headPct = targetPct
+            headVel = 0
+            speedVal = 0
+            speedVel = 0
+        }
 
         needsDisplay = true
 
@@ -187,6 +223,7 @@ final class WakeSliderView: NSView {
             headPct = targetPct
             headVel = 0
             speedVal = 0
+            speedVel = 0
             animTimer?.invalidate()
             animTimer = nil
             needsDisplay = true

@@ -21,8 +21,12 @@ final class AudioEngine {
     private var volumes: [pid_t: Float] = [:]
     private var mutedPIDs: Set<pid_t> = []
     private let lock = NSLock()
+    private var defaultOutputListenerInstalled = false
+    private var outputDeviceListenerBlock: AudioObjectPropertyListenerBlock?
 
-    private init() {}
+    private init() {
+        installDefaultOutputListener()
+    }
 
     func volume(for pid: pid_t) -> Float {
         lock.lock()
@@ -105,16 +109,20 @@ final class AudioEngine {
         return (playing, registered)
     }
 
+    func cleanupTerminatedApp(pid: pid_t) {
+        teardownTap(for: pid)
+        lock.lock()
+        volumes.removeValue(forKey: pid)
+        mutedPIDs.remove(pid)
+        lock.unlock()
+    }
+
     func cleanupTerminatedApps(activePIDs: Set<pid_t>) {
         lock.lock()
-        let stalePIDs = Set(taps.keys).subtracting(activePIDs)
+        let stalePIDs = Set(taps.keys).union(volumes.keys).union(mutedPIDs).subtracting(activePIDs)
         lock.unlock()
         for pid in stalePIDs {
-            teardownTap(for: pid)
-            lock.lock()
-            volumes.removeValue(forKey: pid)
-            mutedPIDs.remove(pid)
-            lock.unlock()
+            cleanupTerminatedApp(pid: pid)
         }
     }
 
@@ -124,6 +132,48 @@ final class AudioEngine {
         lock.unlock()
         for pid in allPIDs {
             teardownTap(for: pid)
+        }
+    }
+
+    private func installDefaultOutputListener() {
+        guard !defaultOutputListenerInstalled else { return }
+        defaultOutputListenerInstalled = true
+
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.rebuildActiveTaps()
+        }
+        outputDeviceListenerBlock = block
+        AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            DispatchQueue.main,
+            block
+        )
+    }
+
+    private func rebuildActiveTaps() {
+        lock.lock()
+        let snapshot: [(pid: pid_t, volume: Float, isMuted: Bool)] = taps.compactMap { pid, tap in
+            if tap.pendingTeardown { return nil }
+            let vol = volumes[pid] ?? tap.targetGain
+            let muted = mutedPIDs.contains(pid)
+            return (pid, vol, muted)
+        }
+        let pidsToTeardown = Array(taps.keys)
+        lock.unlock()
+
+        for pid in pidsToTeardown {
+            teardownTap(for: pid)
+        }
+        for item in snapshot {
+            if item.isMuted || item.volume < 0.999 {
+                createTap(for: item.pid, targetGain: item.volume, isMuted: item.isMuted)
+            }
         }
     }
 
@@ -137,6 +187,13 @@ final class AudioEngine {
             existing.pendingTeardown = shouldTeardown
             taps[pid] = existing
             lock.unlock()
+
+            // Fallback teardown for silent/paused apps whose IOProc isn't running.
+            if shouldTeardown {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                    self?.teardownIfPending(for: pid, forceIfPending: true)
+                }
+            }
             return
         }
         lock.unlock()
@@ -276,9 +333,13 @@ final class AudioEngine {
         AudioDeviceStart(aggregateDeviceID, procID)
     }
 
-    private func teardownIfPending(for pid: pid_t) {
+    private func teardownIfPending(for pid: pid_t, forceIfPending: Bool = false) {
         lock.lock()
-        let shouldTeardown = taps[pid]?.pendingTeardown == true && (taps[pid]?.currentGain ?? 0) >= 0.999
+        guard let tap = taps[pid], tap.pendingTeardown else {
+            lock.unlock()
+            return
+        }
+        let shouldTeardown = forceIfPending || tap.currentGain >= 0.999
         lock.unlock()
         if shouldTeardown {
             teardownTap(for: pid)
@@ -331,7 +392,7 @@ final class AudioEngine {
             var objPID: pid_t = 0
             var pidSize = UInt32(MemoryLayout<pid_t>.size)
             if AudioObjectGetPropertyData(objID, &pidAddress, 0, nil, &pidSize, &objPID) == noErr {
-                if objPID == rootPID || isDescendant(pid: objPID, of: rootPID) {
+                if objPID == rootPID || AudioEngine.isDescendant(pid: objPID, of: rootPID) {
                     matched.append(objID)
                 }
             }
@@ -339,7 +400,7 @@ final class AudioEngine {
         return matched
     }
 
-    private func isDescendant(pid: pid_t, of ancestorPID: pid_t) -> Bool {
+    static func isDescendant(pid: pid_t, of ancestorPID: pid_t) -> Bool {
         var current = pid
         for _ in 0..<8 {
             var info = proc_bsdinfo()
@@ -372,12 +433,12 @@ final class AudioEngine {
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain
         )
-        var uid: CFString = "" as CFString
-        var uidSize = UInt32(MemoryLayout<CFString>.size)
+        var uid: Unmanaged<CFString>?
+        var uidSize = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         let status = withUnsafeMutablePointer(to: &uid) { ptr in
             AudioObjectGetPropertyData(deviceID, &uidAddress, 0, nil, &uidSize, ptr)
         }
-        guard status == noErr else { return nil }
-        return uid as String
+        guard status == noErr, let retained = uid?.takeRetainedValue() else { return nil }
+        return retained as String
     }
 }

@@ -30,8 +30,8 @@ final class AppMonitor {
                 let icon = app.icon ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
                 let pid = app.processIdentifier
 
-                let isPlaying = playingPIDs.contains(pid) || playingPIDs.contains(where: { isDescendant(pid: $0, of: pid) })
-                let isRegistered = registeredPIDs.contains(pid) || registeredPIDs.contains(where: { isDescendant(pid: $0, of: pid) })
+                let isPlaying = playingPIDs.contains(pid) || playingPIDs.contains(where: { AudioEngine.isDescendant(pid: $0, of: pid) })
+                let isRegistered = registeredPIDs.contains(pid) || registeredPIDs.contains(where: { AudioEngine.isDescendant(pid: $0, of: pid) })
                 let priority = isPlaying ? 2 : (isRegistered ? 1 : 0)
 
                 let info = RunningAppInfo(pid: pid, name: name, bundleIdentifier: bundleID, icon: icon)
@@ -46,20 +46,5 @@ final class AppMonitor {
             .map { $0.info }
 
         return apps
-    }
-
-    private static func isDescendant(pid: pid_t, of ancestorPID: pid_t) -> Bool {
-        var current = pid
-        for _ in 0..<8 {
-            var info = proc_bsdinfo()
-            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-            let res = proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size)
-            if res <= 0 { return false }
-            let ppid = pid_t(info.pbi_ppid)
-            if ppid == ancestorPID { return true }
-            if ppid <= 1 || ppid == current { return false }
-            current = ppid
-        }
-        return false
     }
 }

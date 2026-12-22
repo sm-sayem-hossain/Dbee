@@ -217,7 +217,7 @@ private final class AppVolumeRowView: NSView {
         let currentVol = Double(AudioEngine.shared.volume(for: pid))
         let isMuted = AudioEngine.shared.isMuted(for: pid)
 
-        slider.value = currentVol * 100.0
+        slider.setValue(currentVol * 100.0, animated: false)
         slider.isMuted = isMuted
         slider.translatesAutoresizingMaskIntoConstraints = false
         slider.onChange = { [weak self] newValue in

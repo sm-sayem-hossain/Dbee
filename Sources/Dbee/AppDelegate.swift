@@ -1,10 +1,11 @@
 import AppKit
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private let popoverVC = MixerPopoverViewController()
     private var globalClickMonitor: Any?
+    private var terminateObserver: NSObjectProtocol?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -17,10 +18,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController = popoverVC
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
+
+        terminateObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+                return
+            }
+            AudioEngine.shared.cleanupTerminatedApp(pid: app.processIdentifier)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        removeGlobalClickMonitor()
+        if let observer = terminateObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            terminateObserver = nil
+        }
         AudioEngine.shared.teardownAll()
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        removeGlobalClickMonitor()
     }
 
     private func makeMenuBarIcon() -> NSImage {
@@ -58,20 +80,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func togglePopover(_ sender: AnyObject?) {
         guard let button = statusItem.button else { return }
         if popover.isShown {
-            closePopover(sender)
+            popover.performClose(sender)
         } else {
             popoverVC.refreshApps()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             NSApp.activate(ignoringOtherApps: true)
             popover.contentViewController?.view.window?.makeKey()
+            removeGlobalClickMonitor()
             globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-                self?.closePopover(nil)
+                self?.popover.performClose(nil)
             }
         }
     }
 
-    private func closePopover(_ sender: AnyObject?) {
-        popover.performClose(sender)
+    private func removeGlobalClickMonitor() {
         if let monitor = globalClickMonitor {
             NSEvent.removeMonitor(monitor)
             globalClickMonitor = nil
