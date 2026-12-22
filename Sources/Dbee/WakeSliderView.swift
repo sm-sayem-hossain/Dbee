@@ -15,8 +15,8 @@ final class WakeSliderView: NSView {
     var maxValue: Double = 100
     var step: Double = 1
     var bars: Int = 32
-    var maxBarHeight: CGFloat = 36
-    var restHeight: CGFloat = 14
+    var maxBarHeight: CGFloat = 44
+    var restHeight: CGFloat = 12
     var gap: CGFloat = 4
     var sensitivity: Double = 1.0
     var reach: Double = 6.0
@@ -171,7 +171,7 @@ final class WakeSliderView: NSView {
         headPct += headVel * dt
 
         // Spring for speedVal -> headVel
-        let wv = 2000.0 / max(1.0, smoothing) / 10.0
+        let wv = 2000.0 / max(1.0, smoothing)
         let stiffS = wv * wv
         let dampS = 2.5 * wv
         let accS = stiffS * (headVel - speedVal) - dampS * speedVel
