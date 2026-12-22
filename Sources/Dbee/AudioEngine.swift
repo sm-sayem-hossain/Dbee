@@ -98,12 +98,13 @@ final class AudioEngine {
 
     private func createTap(for pid: pid_t, gain: Float, isMuted: Bool) {
         guard #available(macOS 14.2, *) else { return }
-        guard let processObjectID = findProcessObjectID(for: pid),
+        let processObjectIDs = findProcessObjectIDs(for: pid)
+        guard !processObjectIDs.isEmpty,
               let outputDeviceUID = defaultOutputDeviceUID() else {
             return
         }
 
-        let tapDescription = CATapDescription(stereoMixdownOfProcesses: [processObjectID])
+        let tapDescription = CATapDescription(stereoMixdownOfProcesses: processObjectIDs)
         tapDescription.uuid = UUID()
         tapDescription.muteBehavior = .mutedWhenTapped
 
@@ -200,7 +201,7 @@ final class AudioEngine {
         }
     }
 
-    private func findProcessObjectID(for pid: pid_t) -> AudioObjectID? {
+    private func findProcessObjectIDs(for rootPID: pid_t) -> [AudioObjectID] {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyProcessObjectList,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -208,13 +209,13 @@ final class AudioEngine {
         )
         var dataSize: UInt32 = 0
         guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize) == noErr else {
-            return nil
+            return []
         }
 
         let count = Int(dataSize) / MemoryLayout<AudioObjectID>.size
         var processObjects = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize, &processObjects) == noErr else {
-            return nil
+            return []
         }
 
         var pidAddress = AudioObjectPropertyAddress(
@@ -223,14 +224,32 @@ final class AudioEngine {
             mElement: kAudioObjectPropertyElementMain
         )
 
+        var matched: [AudioObjectID] = []
         for objID in processObjects {
             var objPID: pid_t = 0
             var pidSize = UInt32(MemoryLayout<pid_t>.size)
-            if AudioObjectGetPropertyData(objID, &pidAddress, 0, nil, &pidSize, &objPID) == noErr, objPID == pid {
-                return objID
+            if AudioObjectGetPropertyData(objID, &pidAddress, 0, nil, &pidSize, &objPID) == noErr {
+                if objPID == rootPID || isDescendant(pid: objPID, of: rootPID) {
+                    matched.append(objID)
+                }
             }
         }
-        return nil
+        return matched
+    }
+
+    private func isDescendant(pid: pid_t, of ancestorPID: pid_t) -> Bool {
+        var current = pid
+        for _ in 0..<8 {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            let res = proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size)
+            if res <= 0 { return false }
+            let ppid = pid_t(info.pbi_ppid)
+            if ppid == ancestorPID { return true }
+            if ppid <= 1 || ppid == current { return false }
+            current = ppid
+        }
+        return false
     }
 
     private func defaultOutputDeviceUID() -> String? {
