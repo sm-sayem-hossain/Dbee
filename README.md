@@ -47,3 +47,9 @@ curl -fsSL https://raw.githubusercontent.com/sm-sayem-hossain/Dbee/main/scripts/
 # Build distributable Dbee.dmg
 ./scripts/make_dmg.sh
 ```
+
+## Contributing
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
+
+## License
+Licensed under the [MIT License](LICENSE).
