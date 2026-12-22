@@ -16,23 +16,46 @@ struct RunningAppInfo: Identifiable, Equatable {
 final class AppMonitor {
     static func runningApps() -> [RunningAppInfo] {
         let selfPID = ProcessInfo.processInfo.processIdentifier
-        return NSWorkspace.shared.runningApplications
+        let audioPIDs = AudioEngine.shared.activeAudioPIDs()
+
+        let apps = NSWorkspace.shared.runningApplications
             .filter { app in
                 app.activationPolicy == .regular &&
                 app.processIdentifier != selfPID &&
                 !app.isTerminated
             }
-            .compactMap { app in
+            .compactMap { app -> (info: RunningAppInfo, isPlaying: Bool)? in
                 let name = app.localizedName ?? app.bundleIdentifier ?? "App"
                 let bundleID = app.bundleIdentifier ?? "\(app.processIdentifier)"
                 let icon = app.icon ?? NSImage(named: NSImage.applicationIconName) ?? NSImage()
-                return RunningAppInfo(
-                    pid: app.processIdentifier,
-                    name: name,
-                    bundleIdentifier: bundleID,
-                    icon: icon
-                )
+                let pid = app.processIdentifier
+                let isPlaying = audioPIDs.contains(pid) || audioPIDs.contains(where: { isDescendant(pid: $0, of: pid) })
+                let info = RunningAppInfo(pid: pid, name: name, bundleIdentifier: bundleID, icon: icon)
+                return (info, isPlaying)
             }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted { lhs, rhs in
+                if lhs.isPlaying != rhs.isPlaying {
+                    return lhs.isPlaying && !rhs.isPlaying
+                }
+                return lhs.info.name.localizedCaseInsensitiveCompare(rhs.info.name) == .orderedAscending
+            }
+            .map { $0.info }
+
+        return apps
+    }
+
+    private static func isDescendant(pid: pid_t, of ancestorPID: pid_t) -> Bool {
+        var current = pid
+        for _ in 0..<8 {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            let res = proc_pidinfo(current, PROC_PIDTBSDINFO, 0, &info, size)
+            if res <= 0 { return false }
+            let ppid = pid_t(info.pbi_ppid)
+            if ppid == ancestorPID { return true }
+            if ppid <= 1 || ppid == current { return false }
+            current = ppid
+        }
+        return false
     }
 }

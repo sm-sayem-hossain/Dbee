@@ -40,7 +40,8 @@ final class MixerPopoverViewController: NSViewController {
         clipView.documentView = stackView
 
         scrollView.contentView = clipView
-        scrollView.hasVerticalScroller = true
+        scrollView.hasVerticalScroller = false
+        scrollView.hasHorizontalScroller = false
         scrollView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -123,6 +124,11 @@ final class MixerPopoverViewController: NSViewController {
             stackView.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: stackView.widthAnchor, constant: -24).isActive = true
         }
+
+        stackView.layoutSubtreeIfNeeded()
+        let topPoint = NSPoint(x: 0, y: max(0, stackView.frame.height - scrollView.contentView.bounds.height))
+        scrollView.contentView.scroll(to: topPoint)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     @objc private func toggleLaunchAtLogin() {

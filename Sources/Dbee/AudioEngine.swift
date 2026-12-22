@@ -55,6 +55,51 @@ final class AudioEngine {
         applyState(for: pid, volume: vol, isMuted: muted)
     }
 
+    func activeAudioPIDs() -> Set<pid_t> {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var dataSize: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize) == noErr else {
+            return []
+        }
+
+        let count = Int(dataSize) / MemoryLayout<AudioObjectID>.size
+        var processObjects = [AudioObjectID](repeating: kAudioObjectUnknown, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &dataSize, &processObjects) == noErr else {
+            return []
+        }
+
+        var runningAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyIsRunningOutput,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var pidAddress = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyPID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+
+        var result = Set<pid_t>()
+        for objID in processObjects {
+            var isRunning: UInt32 = 0
+            var runSize = UInt32(MemoryLayout<UInt32>.size)
+            guard AudioObjectGetPropertyData(objID, &runningAddress, 0, nil, &runSize, &isRunning) == noErr,
+                  isRunning != 0 else {
+                continue
+            }
+            var objPID: pid_t = 0
+            var pidSize = UInt32(MemoryLayout<pid_t>.size)
+            if AudioObjectGetPropertyData(objID, &pidAddress, 0, nil, &pidSize, &objPID) == noErr {
+                result.insert(objPID)
+            }
+        }
+        return result
+    }
+
     func cleanupTerminatedApps(activePIDs: Set<pid_t>) {
         lock.lock()
         let stalePIDs = Set(taps.keys).subtracting(activePIDs)
