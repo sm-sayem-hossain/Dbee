@@ -24,15 +24,11 @@ final class MixerPopoverViewController: NSViewController {
         headerStack.alignment = .centerY
         headerStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let topDivider = NSBox()
-        topDivider.boxType = .separator
-        topDivider.translatesAutoresizingMaskIntoConstraints = false
-
-        // Scrollable App List
+        // Scrollable App List (full height, feathers under top & bottom bars)
         stackView.orientation = .vertical
         stackView.alignment = .leading
         stackView.spacing = 8
-        stackView.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+        stackView.edgeInsets = NSEdgeInsets(top: 40, left: 12, bottom: 42, right: 12)
         stackView.translatesAutoresizingMaskIntoConstraints = false
 
         let clipView = NSClipView()
@@ -45,9 +41,9 @@ final class MixerPopoverViewController: NSViewController {
         scrollView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        let bottomDivider = NSBox()
-        bottomDivider.boxType = .separator
-        bottomDivider.translatesAutoresizingMaskIntoConstraints = false
+        // Feathered blur backdrops for top & bottom bars
+        let topBlur = makeFeatheredBlurView(fadeAtBottom: true)
+        let bottomBlur = makeFeatheredBlurView(fadeAtBottom: false)
 
         // Footer
         launchAtLoginButton.target = self
@@ -67,36 +63,56 @@ final class MixerPopoverViewController: NSViewController {
         footerStack.alignment = .centerY
         footerStack.translatesAutoresizingMaskIntoConstraints = false
 
-        root.addSubview(headerStack)
-        root.addSubview(topDivider)
         root.addSubview(scrollView)
-        root.addSubview(bottomDivider)
+        root.addSubview(topBlur)
+        root.addSubview(headerStack)
+        root.addSubview(bottomBlur)
         root.addSubview(footerStack)
 
         NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: root.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+
+            stackView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
+
+            topBlur.topAnchor.constraint(equalTo: root.topAnchor),
+            topBlur.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            topBlur.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            topBlur.heightAnchor.constraint(equalToConstant: 42),
+
             headerStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
             headerStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
             headerStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -14),
 
-            topDivider.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 8),
-            topDivider.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            topDivider.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-
-            scrollView.topAnchor.constraint(equalTo: topDivider.bottomAnchor),
-            scrollView.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: bottomDivider.topAnchor),
-
-            stackView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
-
-            bottomDivider.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            bottomDivider.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            bottomDivider.bottomAnchor.constraint(equalTo: footerStack.topAnchor, constant: -8),
+            bottomBlur.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            bottomBlur.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            bottomBlur.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            bottomBlur.heightAnchor.constraint(equalToConstant: 44),
 
             footerStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 12),
             footerStack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -12),
             footerStack.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10)
         ])
+    }
+
+    private func makeFeatheredBlurView(fadeAtBottom: Bool) -> NSVisualEffectView {
+        let blur = NSVisualEffectView()
+        blur.material = .popover
+        blur.blendingMode = .withinWindow
+        blur.state = .active
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        blur.wantsLayer = true
+
+        let mask = CAGradientLayer()
+        mask.colors = fadeAtBottom
+            ? [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+            : [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor]
+        mask.locations = fadeAtBottom ? [0.0, 0.7, 1.0] : [0.0, 0.3, 1.0]
+        mask.frame = CGRect(x: 0, y: 0, width: 320, height: 44)
+        blur.layer?.mask = mask
+        return blur
     }
 
     override func viewWillAppear() {
