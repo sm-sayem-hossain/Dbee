@@ -105,12 +105,15 @@ final class MixerPopoverViewController: NSViewController {
         blur.translatesAutoresizingMaskIntoConstraints = false
         blur.wantsLayer = true
 
+        // AppKit CAGradientLayer coordinates: y=0 is bottom, y=1 is top.
         let mask = CAGradientLayer()
+        mask.startPoint = CGPoint(x: 0.5, y: 0.0)
+        mask.endPoint = CGPoint(x: 0.5, y: 1.0)
         mask.colors = fadeAtBottom
-            ? [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
-            : [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor]
-        mask.locations = fadeAtBottom ? [0.0, 0.7, 1.0] : [0.0, 0.3, 1.0]
-        mask.frame = CGRect(x: 0, y: 0, width: 320, height: 44)
+            ? [NSColor.clear.cgColor, NSColor.black.cgColor, NSColor.black.cgColor]
+            : [NSColor.black.cgColor, NSColor.black.cgColor, NSColor.clear.cgColor]
+        mask.locations = fadeAtBottom ? [0.0, 0.35, 1.0] : [0.0, 0.65, 1.0]
+        mask.frame = CGRect(x: 0, y: 0, width: 320, height: fadeAtBottom ? 42 : 44)
         blur.layer?.mask = mask
         return blur
     }
