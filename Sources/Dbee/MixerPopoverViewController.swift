@@ -4,12 +4,18 @@ import ServiceManagement
 final class MixerPopoverViewController: NSViewController {
     private let stackView = NSStackView()
     private let scrollView = NSScrollView()
+    private let featheredContainer = FeatheredMaskView()
     private let launchAtLoginButton = NSButton(checkboxWithTitle: "Launch at Login", target: nil, action: nil)
     private var apps: [RunningAppInfo] = []
 
+    private let popoverWidth: CGFloat = 320
+    private let minPopoverHeight: CGFloat = 126
+    private let maxPopoverHeight: CGFloat = 360
+
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 360))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: 150))
         self.view = root
+        self.preferredContentSize = NSSize(width: popoverWidth, height: 150)
 
         // Header
         let titleLabel = NSTextField(labelWithString: "Dbee")
@@ -32,7 +38,7 @@ final class MixerPopoverViewController: NSViewController {
         stackView.edgeInsets = NSEdgeInsets(top: 40, left: 12, bottom: 42, right: 12)
         stackView.translatesAutoresizingMaskIntoConstraints = false
 
-        let clipView = NSClipView()
+        let clipView = FlippedClipView()
         clipView.drawsBackground = false
         clipView.documentView = stackView
 
@@ -42,7 +48,6 @@ final class MixerPopoverViewController: NSViewController {
         scrollView.drawsBackground = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
 
-        let featheredContainer = FeatheredMaskView()
         featheredContainer.translatesAutoresizingMaskIntoConstraints = false
         featheredContainer.addSubview(scrollView)
 
@@ -108,18 +113,25 @@ final class MixerPopoverViewController: NSViewController {
             emptyLabel.textColor = .secondaryLabelColor
             emptyLabel.font = NSFont.systemFont(ofSize: 12)
             stackView.addArrangedSubview(emptyLabel)
-            return
-        }
-
-        for app in apps {
-            let row = AppVolumeRowView(app: app)
-            stackView.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stackView.widthAnchor, constant: -24).isActive = true
+        } else {
+            for app in apps {
+                let row = AppVolumeRowView(app: app)
+                stackView.addArrangedSubview(row)
+                row.widthAnchor.constraint(equalTo: stackView.widthAnchor, constant: -24).isActive = true
+            }
         }
 
         stackView.layoutSubtreeIfNeeded()
-        let topPoint = NSPoint(x: 0, y: max(0, stackView.frame.height - scrollView.contentView.bounds.height))
-        scrollView.contentView.scroll(to: topPoint)
+        let contentHeight = ceil(stackView.fittingSize.height)
+        let targetHeight = min(maxPopoverHeight, max(minPopoverHeight, contentHeight))
+        let isScrollable = contentHeight > maxPopoverHeight + 1
+
+        featheredContainer.isFeatherEnabled = isScrollable
+        preferredContentSize = NSSize(width: popoverWidth, height: targetHeight)
+        view.setFrameSize(NSSize(width: popoverWidth, height: targetHeight))
+
+        scrollView.layoutSubtreeIfNeeded()
+        scrollView.contentView.scroll(to: .zero)
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
@@ -143,8 +155,16 @@ final class MixerPopoverViewController: NSViewController {
     }
 }
 
+private final class FlippedClipView: NSClipView {
+    override var isFlipped: Bool { true }
+}
+
 private final class FeatheredMaskView: NSView {
     private let maskLayer = CAGradientLayer()
+
+    var isFeatherEnabled: Bool = false {
+        didSet { updateMask() }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -160,7 +180,7 @@ private final class FeatheredMaskView: NSView {
             NSColor.clear.cgColor,
             NSColor.clear.cgColor
         ]
-        layer?.mask = maskLayer
+        updateMask()
     }
 
     required init?(coder: NSCoder) {
@@ -169,6 +189,14 @@ private final class FeatheredMaskView: NSView {
 
     override func layout() {
         super.layout()
+        updateMask()
+    }
+
+    private func updateMask() {
+        guard isFeatherEnabled else {
+            layer?.mask = nil
+            return
+        }
         let h = max(bounds.height, 1.0)
         let bottomClear = 34.0 / h
         let bottomFadeEnd = 56.0 / h
@@ -183,6 +211,7 @@ private final class FeatheredMaskView: NSView {
             1.0
         ]
         maskLayer.frame = bounds
+        layer?.mask = maskLayer
     }
 }
 
