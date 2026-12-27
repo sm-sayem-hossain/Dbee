@@ -9,13 +9,17 @@ final class MixerPopoverViewController: NSViewController {
     private var apps: [RunningAppInfo] = []
 
     private let popoverWidth: CGFloat = 320
-    private let minPopoverHeight: CGFloat = 126
+    private let minPopoverHeight: CGFloat = 122
     private let maxPopoverHeight: CGFloat = 360
+    private let topInset: CGFloat = 42
+    private let bottomInset: CGFloat = 44
+    private let rowHeight: CGFloat = 60
+    private let rowSpacing: CGFloat = 8
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: 150))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: popoverWidth, height: 146))
         self.view = root
-        self.preferredContentSize = NSSize(width: popoverWidth, height: 150)
+        self.preferredContentSize = NSSize(width: popoverWidth, height: 146)
 
         // Header
         let titleLabel = NSTextField(labelWithString: "Dbee")
@@ -34,8 +38,8 @@ final class MixerPopoverViewController: NSViewController {
         // into the native popover glass (including the top arrow caret with zero seam).
         stackView.orientation = .vertical
         stackView.alignment = .leading
-        stackView.spacing = 8
-        stackView.edgeInsets = NSEdgeInsets(top: 40, left: 12, bottom: 42, right: 12)
+        stackView.spacing = rowSpacing
+        stackView.edgeInsets = NSEdgeInsets(top: topInset, left: 12, bottom: bottomInset, right: 12)
         stackView.translatesAutoresizingMaskIntoConstraints = false
 
         let clipView = FlippedClipView()
@@ -84,7 +88,9 @@ final class MixerPopoverViewController: NSViewController {
             scrollView.trailingAnchor.constraint(equalTo: featheredContainer.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: featheredContainer.bottomAnchor),
 
-            stackView.widthAnchor.constraint(equalTo: scrollView.widthAnchor),
+            stackView.topAnchor.constraint(equalTo: clipView.topAnchor),
+            stackView.leadingAnchor.constraint(equalTo: clipView.leadingAnchor),
+            stackView.trailingAnchor.constraint(equalTo: clipView.trailingAnchor),
 
             headerStack.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
             headerStack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 14),
@@ -98,39 +104,41 @@ final class MixerPopoverViewController: NSViewController {
 
     override func viewWillAppear() {
         super.viewWillAppear()
-        refreshApps()
+        scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
     func refreshApps() {
+        _ = self.view
         apps = AppMonitor.runningApps()
         let activePIDs = Set(apps.map { $0.pid })
         AudioEngine.shared.cleanupTerminatedApps(activePIDs: activePIDs)
 
         stackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
+        let contentHeight: CGFloat
         if apps.isEmpty {
             let emptyLabel = NSTextField(labelWithString: "No open apps")
             emptyLabel.textColor = .secondaryLabelColor
             emptyLabel.font = NSFont.systemFont(ofSize: 12)
             stackView.addArrangedSubview(emptyLabel)
+            contentHeight = topInset + 24 + bottomInset
         } else {
             for app in apps {
                 let row = AppVolumeRowView(app: app)
                 stackView.addArrangedSubview(row)
                 row.widthAnchor.constraint(equalTo: stackView.widthAnchor, constant: -24).isActive = true
             }
+            let n = CGFloat(apps.count)
+            contentHeight = topInset + (n * rowHeight) + (max(0, n - 1) * rowSpacing) + bottomInset
         }
 
-        stackView.layoutSubtreeIfNeeded()
-        let contentHeight = ceil(stackView.fittingSize.height)
-        let targetHeight = min(maxPopoverHeight, max(minPopoverHeight, contentHeight))
+        let targetHeight = min(maxPopoverHeight, max(minPopoverHeight, ceil(contentHeight)))
         let isScrollable = contentHeight > maxPopoverHeight + 1
 
         featheredContainer.isFeatherEnabled = isScrollable
         preferredContentSize = NSSize(width: popoverWidth, height: targetHeight)
-        view.setFrameSize(NSSize(width: popoverWidth, height: targetHeight))
 
-        scrollView.layoutSubtreeIfNeeded()
         scrollView.contentView.scroll(to: .zero)
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
